@@ -29,6 +29,7 @@ pub fn run(args: &[String]) -> Option<i32> {
         "play-sound" => crate::sound::cmd_play_sound(rest),
         "auto-create" => toggle::cmd_auto_create(rest),
         "auto-close" => toggle::cmd_auto_close(rest),
+        "fit-width" => tmux::sidebar_width::cmd_fit_width(rest),
         "set-status" => cmd_set_status(rest),
         "spawn" => spawn::cmd_spawn(rest),
         "capture" => capture::cmd_capture(rest),

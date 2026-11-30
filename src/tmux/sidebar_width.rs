@@ -35,44 +35,102 @@ pub fn resolve_columns(setting: &str, window_width: u32) -> u32 {
         .unwrap_or_else(|| DEFAULT_WIDTH.parse().unwrap_or(32))
 }
 
-/// Re-applies the configured width after the window width changes.
-#[derive(Debug, Default)]
-pub struct WidthGuard {
-    last_window_width: Option<u32>,
+/// Pane option on the sidebar recording the window width it was last fitted
+/// to. Shared by the `window-resized` hook and the sidebar process so either
+/// can act first without fighting the other.
+const FITTED_WINDOW_WIDTH: &str = "@sidebar_fitted_window_width";
+
+/// Decide the width to apply, if any. `None` leaves the pane alone: the
+/// window width is unchanged since the last fit (so a width the user dragged
+/// to by hand is respected), the window is zoomed, the window is too narrow
+/// to hold the sidebar plus a usable content pane, or the pane already fits.
+pub fn width_to_apply(
+    window: u32,
+    current: u32,
+    zoomed: bool,
+    setting: &str,
+    fitted_window: Option<u32>,
+) -> Option<u32> {
+    if fitted_window == Some(window) || zoomed {
+        return None;
+    }
+    let wanted = resolve_columns(setting, window);
+    if wanted + 20 > window || current.abs_diff(wanted) <= 1 {
+        return None;
+    }
+    Some(wanted)
 }
 
-impl WidthGuard {
-    /// Call periodically. Resizes `pane` only when the window width differs
-    /// from the previous call (or on the first call), so a width the user
-    /// drags to by hand is respected until the window itself resizes.
-    pub fn tick(&mut self, pane: &str) {
-        let info = display_message(
-            pane,
-            &format!(
-                "#{{window_width}} #{{pane_width}} #{{window_zoomed_flag}} #{{{SIDEBAR_WIDTH}}}"
-            ),
-        );
-        let mut parts = info.splitn(4, ' ');
-        let (Some(window), Some(current), Some(zoomed)) = (
-            parts.next().and_then(|v| v.parse::<u32>().ok()),
-            parts.next().and_then(|v| v.parse::<u32>().ok()),
-            parts.next(),
-        ) else {
-            return;
-        };
-        let setting = parts.next().unwrap_or("");
-        if self.last_window_width == Some(window) {
-            return;
-        }
-        self.last_window_width = Some(window);
-        if zoomed == "1" {
-            return;
-        }
-        let wanted = resolve_columns(setting, window);
-        if wanted + 20 > window || current.abs_diff(wanted) <= 1 {
-            return;
-        }
+/// Fit sidebar `pane` to the configured width if its window changed width
+/// since the last fit. Cheap enough to call from a tmux hook and once per
+/// sidebar refresh.
+pub fn fit(pane: &str) {
+    let info = display_message(
+        pane,
+        &format!(
+            "#{{window_width}} #{{pane_width}} #{{window_zoomed_flag}} #{{{FITTED_WINDOW_WIDTH}}} #{{{SIDEBAR_WIDTH}}}"
+        ),
+    );
+    let mut parts = info.splitn(5, ' ');
+    let (Some(window), Some(current), Some(zoomed), Some(fitted)) = (
+        parts.next().and_then(|v| v.parse::<u32>().ok()),
+        parts.next().and_then(|v| v.parse::<u32>().ok()),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return;
+    };
+    let setting = parts.next().unwrap_or("");
+    let fitted = fitted.parse::<u32>().ok();
+    if fitted == Some(window) {
+        return;
+    }
+    if let Some(wanted) = width_to_apply(window, current, zoomed == "1", setting, fitted) {
         let _ = run_tmux(&["resize-pane", "-t", pane, "-x", &wanted.to_string()]);
+    }
+    if zoomed != "1" {
+        let _ = run_tmux(&[
+            "set-option",
+            "-p",
+            "-t",
+            pane,
+            FITTED_WINDOW_WIDTH,
+            &window.to_string(),
+        ]);
+    }
+}
+
+/// Fit the sidebar in `window_id`, if the window has one. Entry point for
+/// the `window-resized` hook, which fires the moment tmux resizes a window
+/// (a client attaching at a new size, a terminal resize, a session switch).
+pub fn fit_window(window_id: &str) {
+    let Some(panes) = run_tmux(&[
+        "list-panes",
+        "-t",
+        window_id,
+        "-F",
+        "#{pane_id}|#{@pane_role}",
+    ]) else {
+        return;
+    };
+    for line in panes.lines() {
+        if let Some((pane, "sidebar")) = line.split_once('|') {
+            fit(pane);
+        }
+    }
+}
+
+/// `agents-tmux fit-width <window_id>`.
+pub fn cmd_fit_width(args: &[String]) -> i32 {
+    match args.first() {
+        Some(window_id) => {
+            fit_window(window_id);
+            0
+        }
+        None => {
+            eprintln!("usage: agents-tmux fit-width <window_id>");
+            1
+        }
     }
 }
 
@@ -91,6 +149,26 @@ mod tests {
         assert_eq!(resolve_columns("15%", 200), 30);
         assert_eq!(resolve_columns("50%", 200), 100);
         assert_eq!(resolve_columns("1%", 200), MIN_COLUMNS);
+    }
+
+    #[test]
+    fn grown_window_restores_configured_width() {
+        // Created at 32 columns in an 80-wide detached window, tmux scaled
+        // the sidebar to 92 when the client attached at 230.
+        assert_eq!(width_to_apply(230, 92, false, "32", Some(80)), Some(32));
+        assert_eq!(width_to_apply(230, 92, false, "32", None), Some(32));
+    }
+
+    #[test]
+    fn unchanged_window_keeps_a_hand_dragged_width() {
+        assert_eq!(width_to_apply(230, 50, false, "32", Some(230)), None);
+    }
+
+    #[test]
+    fn zoomed_narrow_or_already_fitted_windows_are_left_alone() {
+        assert_eq!(width_to_apply(230, 230, true, "32", Some(80)), None);
+        assert_eq!(width_to_apply(40, 30, false, "32", Some(80)), None);
+        assert_eq!(width_to_apply(230, 33, false, "32", Some(80)), None);
     }
 
     #[test]

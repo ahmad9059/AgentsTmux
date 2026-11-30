@@ -30,9 +30,11 @@ pub fn run(
     tmux_pane: String,
     needs_refresh: &'static AtomicBool,
 ) -> io::Result<()> {
+    // Fit before the (slower) state setup so a sidebar started in a window
+    // that tmux has already rescaled does not show at the wrong width.
+    crate::tmux::sidebar_width::fit(&tmux_pane);
     let mut state = setup::init_state(tmux_pane);
     let mut window_inactive_count: u32 = 0;
-    let mut width_guard = crate::tmux::sidebar_width::WidthGuard::default();
 
     let workers = workers::spawn(&state);
     let workers::Workers {
@@ -90,7 +92,7 @@ pub fn run(
 
         let sigusr1 = needs_refresh.swap(false, Ordering::Relaxed);
         if sigusr1 || last_refresh.elapsed() >= refresh_interval {
-            width_guard.tick(&state.tmux_pane);
+            crate::tmux::sidebar_width::fit(&state.tmux_pane);
             let is_window_active = state.refresh();
             state.follow_exited_agent();
             needs_redraw = true;

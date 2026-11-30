@@ -113,6 +113,10 @@ pub(crate) fn cmd_toggle(args: &[String]) -> i32 {
 
     if !sidebar_pane.is_empty() {
         tmux::set_pane_option(&sidebar_pane, tmux::PANE_ROLE, "sidebar");
+        // Record the window width the sidebar was sized for, so a later
+        // resize (a client attaching to a detached session) is corrected
+        // by the `window-resized` hook straight away.
+        tmux::sidebar_width::fit(&sidebar_pane);
     }
 
     // Restore focus
