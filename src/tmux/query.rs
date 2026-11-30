@@ -8,7 +8,7 @@ use super::options::{
     PANE_AGENT, PANE_ATTENTION, PANE_BG_CMD, PANE_CWD, PANE_NAME, PANE_PENDING_SESSION_END,
     PANE_PENDING_WORKTREE_REMOVE, PANE_PERMISSION_MODE, PANE_PROMPT, PANE_PROMPT_SOURCE, PANE_ROLE,
     PANE_SESSION_ID, PANE_STARTED_AT, PANE_STATUS, PANE_SUBAGENTS, PANE_WAIT_REASON,
-    PANE_WORKTREE_BRANCH, PANE_WORKTREE_NAME, unset_pane_option,
+    PANE_WORKTREE_BRANCH, PANE_WORKTREE_NAME, set_pane_option, unset_pane_option,
 };
 use super::types::{
     AgentType, CODEX_AGENT, PaneInfo, PaneStatus, PermissionMode, SessionInfo, WindowInfo,
@@ -315,30 +315,31 @@ fn parse_pane_fields_with_processes(
         return None;
     }
 
-    let agent = AgentType::from_label(&parts[pane_line_field::AGENT])?;
     let current_command = parts[pane_line_field::PANE_CURRENT_COMMAND].as_str();
     let pane_pid: Option<u32> = parts[pane_line_field::PANE_PID].parse().ok();
+    let agent = match AgentType::from_label(&parts[pane_line_field::AGENT]) {
+        Some(agent) => agent,
+        None => adopt_agent_from_process(parts, pane_pid, process_snapshot)?,
+    };
 
-    // Codex / OpenCode panes can leave stale tmux metadata behind after the
-    // agent exits and the pane falls back to the user's shell. Neither
-    // agent exposes a reliable "process exit" hook (Codex has no such
-    // hook, OpenCode runs under Bun where `process.on("exit")` does not
-    // fire our handlers), so the Rust polling side must own teardown:
-    // wipe pane options + activity log the first poll after the agent
-    // is gone. Subsequent polls short-circuit at the `AgentType::from_label`
-    // check above once `@pane_agent` has been cleared. Claude is excluded
-    // because its SessionEnd hook drives cleanup instead.
-    if matches!(
-        agent,
-        AgentType::Codex | AgentType::OpenCode | AgentType::CommandCode
-    ) && is_shell_command(current_command)
-    {
-        let agent_still_alive = pane_pid
-            .and_then(|pid| {
-                process_snapshot.map(|snapshot| snapshot.tree_has_agent(&[pid], &agent))
-            })
-            .unwrap_or(false);
-        if !agent_still_alive && !within_spawn_grace(&parts[pane_line_field::PANE_ID]) {
+    // Agents can leave stale tmux metadata behind after they exit and the
+    // pane falls back to the user's shell. Codex and OpenCode expose no
+    // reliable "process exit" hook (OpenCode runs under Bun where
+    // `process.on("exit")` does not fire our handlers), and Claude's
+    // SessionEnd hook never runs when the process is killed or interrupted
+    // twice. The Rust polling side therefore owns teardown: wipe pane
+    // options + activity log the first poll after the agent is gone.
+    // Subsequent polls short-circuit at the `AgentType::from_label` check
+    // above once `@pane_agent` has been cleared.
+    //
+    // Without a usable process snapshot or pid we cannot tell, so the pane
+    // is kept. Wiping a live agent made detection flicker.
+    if is_shell_command(current_command) {
+        let agent_gone = match (pane_pid, process_snapshot) {
+            (Some(pid), Some(snapshot)) if pid != 0 => !snapshot.tree_has_agent(&[pid], &agent),
+            _ => false,
+        };
+        if agent_gone && !within_spawn_grace(&parts[pane_line_field::PANE_ID]) {
             clear_agent_pane_state(&parts[pane_line_field::PANE_ID]);
             return None;
         }
@@ -403,6 +404,31 @@ fn parse_pane_fields_with_processes(
             }
         },
     })
+}
+
+/// Recognise an agent that never reported through hooks (integration not
+/// installed yet, hook failed, or the agent started before the sidebar).
+/// The pane's process tree decides, and the result is written back to
+/// `@pane_agent` so later hook events and refreshes agree. Panes showing a
+/// shell, or reserved by the sidebar, are never adopted.
+fn adopt_agent_from_process(
+    parts: &[String],
+    pane_pid: Option<u32>,
+    process_snapshot: Option<&ProcessSnapshot>,
+) -> Option<AgentType> {
+    if !parts[pane_line_field::PANE_ROLE].is_empty()
+        || is_shell_command(&parts[pane_line_field::PANE_CURRENT_COMMAND])
+    {
+        return None;
+    }
+    let pid = pane_pid.filter(|pid| *pid != 0)?;
+    let agent = process_snapshot?.first_agent(&[pid])?;
+    let pane_id = &parts[pane_line_field::PANE_ID];
+    set_pane_option(pane_id, PANE_AGENT, agent.as_str());
+    if parts[pane_line_field::PANE_STATUS].is_empty() {
+        set_pane_option(pane_id, PANE_STATUS, "idle");
+    }
+    Some(agent)
 }
 
 /// Wipe all agent-tracked tmux pane options and the activity log file for
@@ -492,19 +518,13 @@ fn process_snapshot_for_panes(all_panes_output: &str) -> Option<ProcessSnapshot>
     ProcessSnapshot::scan()
 }
 
+/// Every non-sidebar pane may be an agent that has not reported yet, so the
+/// process table is needed whenever there is a pane to inspect.
 fn pane_output_needs_process_snapshot(all_panes_output: &str) -> bool {
     all_panes_output.lines().any(|line| {
         let parts = split_tmux_fields(line, '|');
-        if parts.len() < session_line_field::MIN_FIELDS {
-            return false;
-        }
-        let pane_fields = &parts[session_line_field::PANE_LINE_OFFSET..];
-        AgentType::from_label(&pane_fields[pane_line_field::AGENT]).is_some_and(|agent| {
-            matches!(
-                agent,
-                AgentType::Codex | AgentType::OpenCode | AgentType::CommandCode
-            )
-        })
+        parts.len() >= session_line_field::MIN_FIELDS
+            && parts[session_line_field::PANE_LINE_OFFSET + pane_line_field::PANE_ROLE] != "sidebar"
     })
 }
 
@@ -843,6 +863,13 @@ mod tests {
 
     // ─── parse_pane_line tests ──────────────────────────────────────
 
+    /// Parse as the live poller does, with a process table in which no agent
+    /// is running.
+    fn parse_pane_line_without_agent_process(line: &str) -> Option<PaneInfo> {
+        let snapshot = ProcessSnapshot::from_ps_output("1 0 init init\n");
+        parse_pane_fields_with_processes(&split_tmux_fields(line, '|'), Some(&snapshot))
+    }
+
     fn make_pane_line(fields: &[&str]) -> String {
         fields.join("|")
     }
@@ -1037,7 +1064,7 @@ mod tests {
         fields[6] = "zsh";
         let line = make_pane_line(&fields);
         assert!(
-            parse_pane_line(&line).is_none(),
+            parse_pane_line_without_agent_process(&line).is_none(),
             "codex metadata on a shell pane should be treated as stale"
         );
     }
@@ -1049,7 +1076,7 @@ mod tests {
         fields[6] = "/usr/local/bin/PwSh -l";
         let line = make_pane_line(&fields);
         assert!(
-            parse_pane_line(&line).is_none(),
+            parse_pane_line_without_agent_process(&line).is_none(),
             "shell detection should handle paths, args, and case differences"
         );
     }
@@ -1161,7 +1188,7 @@ mod tests {
         fields[pane_line_field::PANE_CURRENT_COMMAND] = "zsh";
         let line = make_pane_line(&fields);
 
-        assert!(parse_pane_line(&line).is_none());
+        assert!(parse_pane_line_without_agent_process(&line).is_none());
         for key in &[
             PANE_AGENT,
             PANE_PROMPT,
@@ -1208,7 +1235,7 @@ mod tests {
         fields[pane_line_field::PANE_CURRENT_COMMAND] = "fish";
         let line = make_pane_line(&fields);
 
-        assert!(parse_pane_line(&line).is_none());
+        assert!(parse_pane_line_without_agent_process(&line).is_none());
         for key in &[
             PANE_AGENT,
             PANE_PROMPT,
@@ -1387,5 +1414,75 @@ mod tests {
             Some(0),
             "retained pane should be the zero-pid one"
         );
+    }
+
+    #[test]
+    fn live_pane_is_kept_when_processes_cannot_be_inspected() {
+        let mut fields = full_fields();
+        fields[pane_line_field::AGENT] = "codex";
+        fields[pane_line_field::PANE_CURRENT_COMMAND] = "zsh";
+        let line = make_pane_line(&fields);
+        assert!(
+            parse_pane_line(&line).is_some(),
+            "no process snapshot must not be read as 'agent gone'"
+        );
+    }
+
+    #[test]
+    fn claude_pane_back_at_shell_is_cleared_when_process_is_gone() {
+        let _guard = test_mock::install();
+        let pane = "%CLAUDE_STALE";
+        test_mock::set(pane, PANE_AGENT, "claude");
+        test_mock::set(pane, PANE_STATUS, "running");
+        let mut fields = full_fields();
+        fields[pane_line_field::PANE_ID] = pane;
+        fields[pane_line_field::PANE_CURRENT_COMMAND] = "zsh";
+        let line = make_pane_line(&fields);
+        assert!(parse_pane_line_without_agent_process(&line).is_none());
+        assert!(!test_mock::contains(pane, PANE_AGENT));
+        assert!(!test_mock::contains(pane, PANE_STATUS));
+    }
+
+    #[test]
+    fn pane_without_hooks_is_adopted_from_its_process_tree() {
+        let _guard = test_mock::install();
+        let pane = "%UNHOOKED";
+        let mut fields = full_fields();
+        fields[pane_line_field::PANE_ID] = pane;
+        fields[pane_line_field::AGENT] = "";
+        fields[pane_line_field::PANE_STATUS] = "";
+        fields[pane_line_field::PANE_CURRENT_COMMAND] = "opencode";
+        fields[pane_line_field::PANE_PID] = "100";
+        let snapshot = ProcessSnapshot::from_ps_output("100 1 opencode opencode\n");
+        let line = make_pane_line(&fields);
+        let adopted =
+            parse_pane_fields_with_processes(&split_tmux_fields(&line, '|'), Some(&snapshot))
+                .expect("agent found from process tree");
+        assert_eq!(adopted.agent, AgentType::OpenCode);
+        assert_eq!(
+            test_mock::get(pane, PANE_AGENT).as_deref(),
+            Some("opencode")
+        );
+        assert_eq!(test_mock::get(pane, PANE_STATUS).as_deref(), Some("idle"));
+    }
+
+    #[test]
+    fn shell_and_sidebar_panes_are_not_adopted() {
+        let _guard = test_mock::install();
+        let snapshot =
+            ProcessSnapshot::from_ps_output("100 1 zsh zsh\n101 100 opencode opencode\n");
+        for (command, role) in [("zsh", ""), ("opencode", "agent-placeholder")] {
+            let mut fields = full_fields();
+            fields[pane_line_field::AGENT] = "";
+            fields[pane_line_field::PANE_CURRENT_COMMAND] = command;
+            fields[pane_line_field::PANE_ROLE] = role;
+            fields[pane_line_field::PANE_PID] = "100";
+            let line = make_pane_line(&fields);
+            assert!(
+                parse_pane_fields_with_processes(&split_tmux_fields(&line, '|'), Some(&snapshot))
+                    .is_none(),
+                "{command}/{role} must not be adopted"
+            );
+        }
     }
 }

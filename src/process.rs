@@ -98,6 +98,34 @@ impl ProcessSnapshot {
         })
     }
 
+    /// The agent closest to `seed_pids` in the process tree, if any.
+    pub(crate) fn first_agent(&self, seed_pids: &[u32]) -> Option<AgentType> {
+        const AGENTS: [AgentType; 4] = [
+            AgentType::Claude,
+            AgentType::Codex,
+            AgentType::OpenCode,
+            AgentType::CommandCode,
+        ];
+        let mut seen = HashSet::new();
+        let mut queue: VecDeque<u32> = seed_pids.iter().copied().collect();
+        while let Some(pid) = queue.pop_front() {
+            if !seen.insert(pid) {
+                continue;
+            }
+            if let Some(info) = self.info_by_pid.get(&pid)
+                && let Some(agent) = AGENTS
+                    .iter()
+                    .find(|agent| process_matches_agent(info, agent.as_str()))
+            {
+                return Some(agent.clone());
+            }
+            if let Some(children) = self.children_of.get(&pid) {
+                queue.extend(children.iter().copied());
+            }
+        }
+        None
+    }
+
     pub(crate) fn command_lines_for_tree(&self, seed_pids: &[u32]) -> Vec<String> {
         self.descendants(seed_pids)
             .into_iter()
@@ -255,5 +283,20 @@ mod tests {
             },
             "opencode",
         ));
+    }
+
+    #[test]
+    fn first_agent_finds_nearest_agent_in_pane_tree() {
+        let snapshot = ProcessSnapshot::from_ps_output(
+            "100 1 zsh zsh\n101 100 claude claude --resume\n102 101 node node helper.js\n",
+        );
+        assert_eq!(snapshot.first_agent(&[100]), Some(AgentType::Claude));
+        assert_eq!(snapshot.first_agent(&[102]), None);
+    }
+
+    #[test]
+    fn first_agent_ignores_unrelated_processes() {
+        let snapshot = ProcessSnapshot::from_ps_output("100 1 nvim nvim notes.md\n");
+        assert_eq!(snapshot.first_agent(&[100]), None);
     }
 }
