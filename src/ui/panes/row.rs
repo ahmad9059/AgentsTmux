@@ -136,6 +136,14 @@ mod tests {
         assert!(previews_enabled(Some("1")));
     }
     use crate::group::PaneGitInfo;
+
+    /// A repository whose branch is unknown, so the branch row stays hidden.
+    fn repo_without_branch() -> PaneGitInfo {
+        PaneGitInfo {
+            repo_root: Some("/repo".into()),
+            ..Default::default()
+        }
+    }
     use crate::tmux::{AgentType, PaneInfo, PermissionMode, WorktreeMetadata};
     use crate::ui::icons::StatusIcons;
     use crate::ui::text::display_width;
@@ -198,7 +206,7 @@ mod tests {
         let pane = pane(PermissionMode::Auto, PaneStatus::Running, "");
         let lines = render_pane_lines_with_ports(
             &pane,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             None,
             false,
@@ -220,7 +228,7 @@ mod tests {
         let pane = pane(PermissionMode::Defer, PaneStatus::Running, "");
         let lines = render_pane_lines_with_ports(
             &pane,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             None,
             false,
@@ -246,7 +254,7 @@ mod tests {
         p.session_name = "fix-csv-aliases".into();
         let lines = render_pane_lines_with_ports(
             &p,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             None,
             false,
@@ -283,7 +291,7 @@ mod tests {
         p.started_at = Some(1);
         let lines = render_pane_lines_with_ports(
             &p,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             None,
             false,
@@ -391,7 +399,7 @@ mod tests {
         pane.started_at = Some(1_000_000 - 125);
         let lines = render_pane_lines_with_ports(
             &pane,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             None,
             false,
@@ -413,7 +421,7 @@ mod tests {
         let pane = pane(PermissionMode::Default, PaneStatus::Idle, "");
         let lines = render_pane_lines_with_ports(
             &pane,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             None,
             false,
@@ -441,7 +449,7 @@ mod tests {
         p.bg_shell_cmd = Some("npm run dev".into());
         let lines = render_pane_lines_with_ports(
             &p,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             None,
             false,
@@ -467,7 +475,7 @@ mod tests {
         p.bg_shell_cmd = Some("cargo watch".into());
         let lines = render_pane_lines_with_ports(
             &p,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             None,
             false,
@@ -493,7 +501,7 @@ mod tests {
         p.bg_shell_cmd = Some("cargo build --release".into());
         let lines = render_pane_lines_with_ports(
             &p,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             None,
             false,
@@ -522,7 +530,7 @@ mod tests {
         // Narrow width forces the ellipsis path in `truncate_to_width`.
         let lines = render_pane_lines_with_ports(
             &p,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             None,
             false,
@@ -554,7 +562,7 @@ mod tests {
         );
         let lines = render_pane_lines_with_ports(
             &pane,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             None,
             false,
@@ -579,7 +587,7 @@ mod tests {
         p.subagents = vec!["Explore".into()];
         let lines = render_pane_lines_with_ports(
             &p,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             None,
             false,
@@ -604,7 +612,7 @@ mod tests {
         p.subagents = vec!["Explore #1".into(), "Plan".into(), "Explore #2".into()];
         let lines = render_pane_lines_with_ports(
             &p,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             None,
             false,
@@ -633,7 +641,7 @@ mod tests {
         p.wait_reason = "permission_prompt".into();
         let lines = render_pane_lines_with_ports(
             &p,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             None,
             false,
@@ -663,7 +671,7 @@ mod tests {
         );
         let lines = render_pane_lines_with_ports(
             &p,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             None,
             false,
@@ -692,7 +700,7 @@ mod tests {
         );
         let lines = render_pane_lines_with_ports(
             &p,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             None,
             false,
@@ -718,7 +726,7 @@ mod tests {
         let p = pane(PermissionMode::Default, PaneStatus::Running, "fix the bug");
         let lines = render_pane_lines_with_ports(
             &p,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             None,
             false,
@@ -750,7 +758,7 @@ mod tests {
         };
         let lines = render_pane_lines_with_ports(
             &p,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             Some(&progress),
             false,
@@ -776,7 +784,7 @@ mod tests {
         let progress = TaskProgress { tasks: vec![] };
         let lines = render_pane_lines_with_ports(
             &p,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             Some(&progress),
             false,
@@ -791,6 +799,22 @@ mod tests {
         assert_eq!(lines.len(), 2);
         let hint = line_text(&lines[1]);
         assert!(hint.contains("Waiting for prompt"));
+    }
+
+    #[test]
+    fn branch_row_says_not_a_git_repo_outside_a_repository() {
+        let theme = ColorTheme::default();
+        let ctx = test_ctx(&theme, 40, false);
+        let line = branch_ports_row(&PaneGitInfo::default(), None, false, &ctx)
+            .expect("non-repo folders get a label");
+        insta::assert_snapshot!(line_text(&line), @"    non-git");
+    }
+
+    #[test]
+    fn branch_row_stays_hidden_for_repo_without_branch() {
+        let theme = ColorTheme::default();
+        let ctx = test_ctx(&theme, 40, false);
+        assert!(branch_ports_row(&repo_without_branch(), None, false, &ctx).is_none());
     }
 
     #[test]
@@ -1059,7 +1083,7 @@ mod tests {
         let pane = pane(PermissionMode::Auto, PaneStatus::Running, "do work");
         let lines = render_pane_lines_with_ports(
             &pane,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             None,
             true, // selected
@@ -1090,7 +1114,7 @@ mod tests {
         let pane = pane(PermissionMode::Auto, PaneStatus::Running, "do work");
         let lines = render_pane_lines_with_ports(
             &pane,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             None,
             true, // selected
@@ -1118,7 +1142,7 @@ mod tests {
         let pane = pane(PermissionMode::Default, PaneStatus::Running, "");
         let lines = render_pane_lines_with_ports(
             &pane,
-            &PaneGitInfo::default(),
+            &repo_without_branch(),
             None,
             None,
             false,

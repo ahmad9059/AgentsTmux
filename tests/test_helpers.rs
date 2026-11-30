@@ -131,7 +131,15 @@ pub fn make_repo_group(name: &str, panes: Vec<PaneInfo>) -> agents_tmux::group::
         has_focus: true,
         panes: panes
             .into_iter()
-            .map(|p| (p, agents_tmux::group::PaneGitInfo::default()))
+            .map(|p| {
+                (
+                    p,
+                    agents_tmux::group::PaneGitInfo {
+                        repo_root: Some("/repo".into()),
+                        ..Default::default()
+                    },
+                )
+            })
             .collect(),
     }
 }

@@ -85,6 +85,7 @@ fn universal_spawn_uses_plain_folder_without_duplicate_folder_buttons() {
     ⓘ  Agents             + — 
     cyber
     ┃ ○ opencode          ↑ ↓ 󰆴
+    ┃   non-git
         Waiting for prompt…
     ");
     let header = state.layout.spawn_button_col.unwrap();

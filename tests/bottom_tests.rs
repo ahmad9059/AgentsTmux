@@ -1374,12 +1374,24 @@ fn snapshot_focused_group_active_border_styled() {
         agents_tmux::group::RepoGroup {
             name: "dotfiles".into(),
             has_focus: true,
-            panes: vec![(pane1.clone(), agents_tmux::group::PaneGitInfo::default())],
+            panes: vec![(
+                pane1.clone(),
+                agents_tmux::group::PaneGitInfo {
+                    repo_root: Some("/repo".into()),
+                    ..Default::default()
+                },
+            )],
         },
         agents_tmux::group::RepoGroup {
             name: "my-app".into(),
             has_focus: false,
-            panes: vec![(pane2.clone(), agents_tmux::group::PaneGitInfo::default())],
+            panes: vec![(
+                pane2.clone(),
+                agents_tmux::group::PaneGitInfo {
+                    repo_root: Some("/repo".into()),
+                    ..Default::default()
+                },
+            )],
         },
     ];
     state.focus_state.focused_pane_id = Some("%1".into());

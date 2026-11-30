@@ -831,12 +831,24 @@ fn test_accent_vs_border_inactive_colors() {
         agents_tmux::group::RepoGroup {
             name: "focused-repo".into(),
             has_focus: true,
-            panes: vec![(pane1, agents_tmux::group::PaneGitInfo::default())],
+            panes: vec![(
+                pane1,
+                agents_tmux::group::PaneGitInfo {
+                    repo_root: Some("/repo".into()),
+                    ..Default::default()
+                },
+            )],
         },
         agents_tmux::group::RepoGroup {
             name: "unfocused-repo".into(),
             has_focus: false,
-            panes: vec![(pane2, agents_tmux::group::PaneGitInfo::default())],
+            panes: vec![(
+                pane2,
+                agents_tmux::group::PaneGitInfo {
+                    repo_root: Some("/repo".into()),
+                    ..Default::default()
+                },
+            )],
         },
     ];
     state.focus_state.focused_pane_id = Some("%1".into());

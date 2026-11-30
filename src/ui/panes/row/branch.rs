@@ -9,6 +9,9 @@ use crate::ui::text::{display_width, truncate_to_width};
 /// Left indent before the branch label inside [`branch_ports_row`].
 const BRANCH_ROW_LEFT_PREFIX: &str = "  ";
 
+/// Shown in place of the branch when the pane's folder is non-git.
+const NOT_A_REPO_LABEL: &str = "non-git";
+
 /// Port-info prefix placed between the branch text and the port list
 /// when both are shown on the same row.
 const BRANCH_ROW_PORT_PREFIX: &str = "  ";
@@ -61,14 +64,26 @@ pub(super) fn branch_ports_row(
     sidebar_spawned: bool,
     ctx: &RowCtx,
 ) -> Option<Line<'static>> {
-    let branch = crate::ui::text::branch_label(git_info);
+    let mut branch = crate::ui::text::branch_label(git_info);
     let port_text = port_display_text(ports);
+
+    // A folder outside any repository has no branch; say so instead of
+    // leaving the row blank.
+    let not_a_repo = branch.is_empty() && git_info.repo_root.is_none();
+    if not_a_repo {
+        branch = NOT_A_REPO_LABEL.to_string();
+    }
 
     if branch.is_empty() && port_text.is_none() {
         return None;
     }
 
     let theme = ctx.theme;
+    let branch_color = if not_a_repo {
+        theme.text_muted
+    } else {
+        theme.branch
+    };
     let left_prefix = BRANCH_ROW_LEFT_PREFIX;
     let right_prefix = BRANCH_ROW_PORT_PREFIX;
 
@@ -115,7 +130,7 @@ pub(super) fn branch_ports_row(
         (
             vec![Span::styled(
                 text,
-                ctx.apply_bg(Style::default().fg(theme.branch)),
+                ctx.apply_bg(Style::default().fg(branch_color)),
             )],
             width,
         )

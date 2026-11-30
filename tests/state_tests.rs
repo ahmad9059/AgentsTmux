@@ -242,8 +242,20 @@ fn test_rebuild_row_targets_clamps_selection() {
         name: "project".into(),
         has_focus: true,
         panes: vec![
-            (pane.clone(), PaneGitInfo::default()),
-            (p2.clone(), PaneGitInfo::default()),
+            (
+                pane.clone(),
+                PaneGitInfo {
+                    repo_root: Some("/repo".into()),
+                    ..Default::default()
+                },
+            ),
+            (
+                p2.clone(),
+                PaneGitInfo {
+                    repo_root: Some("/repo".into()),
+                    ..Default::default()
+                },
+            ),
         ],
     }];
     state.global.selected_pane_row = 1; // select second agent

@@ -135,6 +135,13 @@ mod tests {
     use crate::state::{AppState, StatusFilter};
     use crate::tmux::{AgentType, PaneInfo, PaneStatus, PermissionMode, WorktreeMetadata};
 
+    fn repo_without_branch() -> PaneGitInfo {
+        PaneGitInfo {
+            repo_root: Some("/repo".into()),
+            ..Default::default()
+        }
+    }
+
     fn make_pane(id: &str, status: PaneStatus) -> PaneInfo {
         PaneInfo {
             pane_id: id.into(),
@@ -170,8 +177,8 @@ mod tests {
             name: "repo".into(),
             has_focus: true,
             panes: vec![
-                (make_pane("%1", PaneStatus::Running), PaneGitInfo::default()),
-                (make_pane("%2", PaneStatus::Running), PaneGitInfo::default()),
+                (make_pane("%1", PaneStatus::Running), repo_without_branch()),
+                (make_pane("%2", PaneStatus::Running), repo_without_branch()),
             ],
         }];
         let snapshot = collect(&state, 24)
@@ -213,7 +220,7 @@ mod tests {
         state.repo_groups = vec![RepoGroup {
             name: "repo".into(),
             has_focus: false,
-            panes: vec![(make_pane("%1", PaneStatus::Running), PaneGitInfo::default())],
+            panes: vec![(make_pane("%1", PaneStatus::Running), repo_without_branch())],
         }];
         let collected = collect(&state, 40);
         assert!(collected.lines.is_empty());
@@ -246,7 +253,7 @@ mod tests {
         state.repo_groups = vec![RepoGroup {
             name: "raw-path".into(),
             has_focus: false,
-            panes: vec![(make_pane("%1", PaneStatus::Running), PaneGitInfo::default())],
+            panes: vec![(make_pane("%1", PaneStatus::Running), repo_without_branch())],
         }];
         let collected = collect(&state, 40);
         assert!(collected.pending_spawn.is_empty());
