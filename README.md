@@ -65,7 +65,7 @@ Optional tools:
 
 2. Reload your tmux configuration.
 3. Press your tmux prefix, followed by **I**.
-4. Select **Build from source** in the installer if a release binary is unavailable.
+4. Select **Install (download, else build)** in the installer. It downloads the prebuilt release binary and builds from source only if no matching release exists.
 
 The plugin configures supported agents that it detects. No separate setup script is necessary.
 See [Agent setup](#agent-setup) for agent-specific steps.

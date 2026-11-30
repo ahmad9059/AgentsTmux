@@ -78,17 +78,42 @@ function download_binary() {
     local url="https://github.com/$REPO/releases/latest/download/$asset_name"
 
     echo "Downloading binary from $url"
-    if ! curl -fSL "$url" -o "$BINARY"; then
+    local tmp="$BINARY.download"
+    if ! curl -fSL "$url" -o "$tmp"; then
+        rm -f "$tmp"
         echo ""
         echo "Download failed. No release found or network error."
         echo "Try 'Build from source' instead."
         return 1
     fi
-    chmod +x "$BINARY"
+    chmod +x "$tmp"
+
+    # The latest release can lag behind this checkout. A mismatched binary
+    # would make agents-tmux.tmux re-run this wizard on every load.
+    local expected got
+    expected="$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$PLUGIN_DIR/Cargo.toml" | head -n1)"
+    got="$("$tmp" version 2>/dev/null || true)"
+    if [[ -n "$expected" && "$got" != "$expected" ]]; then
+        rm -f "$tmp"
+        echo ""
+        echo "Release binary version '${got:-unknown}' does not match source version '$expected'."
+        return 1
+    fi
+    mv -f "$tmp" "$BINARY"
 
     post_install_fixups
 
     echo "Download complete!"
+}
+
+function install_auto() {
+    # Prefer the prebuilt release; build from source only when it is unusable.
+    if download_binary; then
+        return 0
+    fi
+    echo ""
+    echo "Falling back to building from source..."
+    build_from_source
 }
 
 function build_from_source() {
@@ -122,6 +147,10 @@ case "$action" in
         build_from_source
         exit $?
         ;;
+    auto)
+        install_auto
+        exit $?
+        ;;
 esac
 
 # Interactive menu
@@ -141,6 +170,7 @@ tmux display-menu -T "agents-tmux" \
     "-  $(get_message) " "" "" \
     "- " "" "" \
     "" \
+    "Install (download, else build)" a "new-window \"$PLUGIN_DIR/install-wizard.sh auto\"" \
     "Download binary" d "new-window \"$PLUGIN_DIR/install-wizard.sh download-binary\"" \
     "Build from source (Rust required)" s "new-window \"$PLUGIN_DIR/install-wizard.sh build-from-source\"" \
     "" \
