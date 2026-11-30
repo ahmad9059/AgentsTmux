@@ -260,7 +260,7 @@ fn normalize_fingerprint(value: &str) -> String {
 
 #[cfg(target_os = "linux")]
 fn source_pane_is_visible(pane_id: &str) -> bool {
-    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
+    if cfg!(test) || std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
         return false;
     }
     let output = |args: &[&str]| -> Option<String> {
@@ -429,6 +429,10 @@ fn send_desktop_notification(
         compact_notification_text(title, 64)
     );
     let body = compact_notification_text(body, 120);
+    // Unit tests drive the real notification paths; never show those alerts.
+    if cfg!(test) {
+        return Err("desktop notifications are disabled in unit tests".into());
+    }
     #[cfg(target_os = "macos")]
     {
         let script = format!(

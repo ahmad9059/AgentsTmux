@@ -1,6 +1,15 @@
 use std::process::Command;
 
+/// Unit tests use made-up pane ids such as `%1` and `%2`. On a developer's
+/// machine those name real panes, so letting tests reach the live tmux
+/// server switched clients, cleared pane options, and selected panes.
+/// Tests behave as if tmux is unavailable, as they already do in CI.
+const REACH_TMUX: bool = !cfg!(test);
+
 pub fn run_tmux(args: &[&str]) -> Option<String> {
+    if !REACH_TMUX {
+        return None;
+    }
     let output = Command::new("tmux").args(args).output().ok()?;
     if output.status.success() {
         Some(String::from_utf8_lossy(&output.stdout).to_string())
@@ -13,6 +22,9 @@ pub fn run_tmux(args: &[&str]) -> Option<String> {
 /// Used by the spawn/remove flow so the UI can surface a meaningful error message
 /// instead of a silent fallthrough.
 pub fn run_tmux_capture(args: &[&str]) -> Result<String, String> {
+    if !REACH_TMUX {
+        return Err("tmux is unavailable in unit tests".into());
+    }
     let output = Command::new("tmux")
         .args(args)
         .output()

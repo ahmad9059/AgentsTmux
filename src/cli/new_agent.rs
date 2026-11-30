@@ -24,6 +24,9 @@ const POPUP_HEIGHT: &str = "15";
 /// tmux cannot show a popup (no client attached, tmux older than 3.2), so
 /// the caller can fall back to the in-sidebar form.
 pub fn launch(sidebar_pane: &str, repo_name: &str, repo_root: &str) -> Result<(), String> {
+    if cfg!(test) {
+        return Err("tmux popups are unavailable in unit tests".into());
+    }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let command = format!(
         "{} new-agent --pane {} --name {} --root {}",

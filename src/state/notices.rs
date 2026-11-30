@@ -162,14 +162,17 @@ impl AppState {
         let Some(prompt) = crate::ui::notices::prompt_for_agent(agent) else {
             return false;
         };
-        let clip_ok = arboard::Clipboard::new()
-            .and_then(|mut c| c.set_text(prompt.clone()))
-            .is_ok();
-        let tmux_ok = std::process::Command::new("tmux")
-            .args(["set-buffer", &prompt])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
+        // Tests must not overwrite the developer's clipboard or tmux buffer.
+        let clip_ok = !cfg!(test)
+            && arboard::Clipboard::new()
+                .and_then(|mut c| c.set_text(prompt.clone()))
+                .is_ok();
+        let tmux_ok = !cfg!(test)
+            && std::process::Command::new("tmux")
+                .args(["set-buffer", &prompt])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
         // OSC 52 is queued regardless — it reaches the upstream terminal
         // even when the local sinks above fail (SSH case). But we do not
         // count it toward the feedback because there is no success signal.

@@ -139,6 +139,9 @@ fn live_model(target: &UsageTarget, claude: bool) -> Option<String> {
     if !pane.starts_with('%') || pane.len() < 2 || !pane[1..].bytes().all(|c| c.is_ascii_digit()) {
         return None;
     }
+    if cfg!(test) {
+        return None;
+    }
     let output = Command::new("tmux")
         .args(["capture-pane", "-p", "-t", pane])
         .output()
