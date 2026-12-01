@@ -65,7 +65,8 @@ Optional tools:
 
 2. Reload your tmux configuration.
 3. Press your tmux prefix, followed by **I**.
-4. Select **Install (download, else build)** in the installer. It downloads the prebuilt release binary and builds from source only if no matching release exists.
+
+The plugin installs itself in the background. It downloads the prebuilt release binary and builds from source only if the download fails or no matching release exists. Building needs Rust and Cargo. Progress appears in the tmux status line, and the log is `~/.local/state/agentstmux/install.log`. After a failed install, the plugin waits 10 minutes before trying again.
 
 The plugin configures supported agents that it detects. No separate setup script is necessary.
 See [Agent setup](#agent-setup) for agent-specific steps.
