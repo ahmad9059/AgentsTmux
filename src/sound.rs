@@ -131,7 +131,7 @@ fn expand_home(raw: &str) -> PathBuf {
 
 /// Play `sound` in the background and return immediately. Does nothing in
 /// unit tests so they never make noise.
-pub fn play(sound: Sound, options: &HashMap<String, String>) {
+pub fn play(sound: Sound, options: &HashMap<String, String>, env: &crate::desktop_env::DesktopEnv) {
     if cfg!(test) {
         return;
     }
@@ -144,14 +144,17 @@ pub fn play(sound: Sound, options: &HashMap<String, String>) {
     let Some(file) = resolve_file(sound, options) else {
         return;
     };
-    spawn_detached(&player, args, &file);
+    spawn_detached(&player, args, &file, env);
 }
 
-fn spawn_detached(player: &Path, args: &[&str], file: &Path) {
+fn spawn_detached(player: &Path, args: &[&str], file: &Path, env: &crate::desktop_env::DesktopEnv) {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
 
-    let _ = Command::new(player)
+    let mut command = Command::new(player);
+    // PipeWire and PulseAudio are found through XDG_RUNTIME_DIR.
+    crate::desktop_env::apply(env, &mut command);
+    let _ = command
         .args(args)
         .arg(file)
         .stdin(Stdio::null())

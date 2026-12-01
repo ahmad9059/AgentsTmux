@@ -48,7 +48,7 @@ Optional tools:
 | [TPM](https://github.com/tmux-plugins/tpm) | Install AgentsTmux as a tmux plugin |
 | Nerd Font | Render the sidebar glyphs |
 | `sqlite3` | Read local OpenCode V2 usage and provider credentials |
-| `notify-send` and a notification daemon | Show Linux desktop notifications |
+| `notify-send`, `gdbus`, or `busctl` | Show Linux desktop notifications through the desktop's notification service |
 | Papirus icons | Supply notification icons, with theme icons as a fallback |
 | `hyprctl` | Check whether an agent is visible on an active Hyprland workspace |
 | An audio player | Play the bundled alert sounds |
@@ -343,6 +343,24 @@ To test the bundled sounds, run:
 agents-tmux play-sound done
 agents-tmux play-sound request
 ```
+
+#### Linux desktops
+
+Notifications work with any desktop or daemon that implements the freedesktop notification service. This includes GNOME, KDE Plasma, Xfce, Cinnamon, MATE, dunst, mako, and SwayNC.
+AgentsTmux tries `notify-send` first, then `gdbus`, then `busctl`.
+On Debian and Ubuntu, `notify-send` is in the `libnotify-bin` package. On Fedora and Arch, it is in `libnotify`.
+
+The tmux server often starts before the desktop session or outside it, for example from a TTY, over SSH, or from a systemd unit.
+AgentsTmux therefore takes the D-Bus and display variables from the tmux session's environment, which tmux refreshes on each attach.
+If no D-Bus address is usable, it uses the systemd user bus at `$XDG_RUNTIME_DIR/bus`.
+
+To check delivery on your desktop, run this command inside tmux:
+
+```sh
+agents-tmux test-notification
+```
+
+It prints the environment it resolved and the command that delivered the test alert.
 
 The script [`scripts/generate-sounds.py`](scripts/generate-sounds.py) generates the bundled sounds.
 

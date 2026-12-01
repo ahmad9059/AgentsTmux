@@ -27,6 +27,7 @@ pub fn run(args: &[String]) -> Option<i32> {
         "toggle-all" => toggle::cmd_toggle_all(rest),
         "new-agent" => new_agent::cmd_new_agent(rest),
         "play-sound" => crate::sound::cmd_play_sound(rest),
+        "test-notification" => crate::desktop_notification::cmd_test_notification(rest),
         "auto-create" => toggle::cmd_auto_create(rest),
         "auto-close" => toggle::cmd_auto_close(rest),
         "fit-width" => tmux::sidebar_width::cmd_fit_width(rest),

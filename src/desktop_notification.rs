@@ -10,6 +10,7 @@ use crate::tmux;
 
 pub(crate) const DESKTOP_NOTIFICATION_COOLDOWN_SECS: u64 = 120;
 const DESKTOP_NOTIFICATION_TIMEOUT: Duration = Duration::from_secs(3);
+#[cfg(target_os = "macos")]
 const DESKTOP_NOTIFICATION_PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -194,15 +195,16 @@ pub fn notify_if_allowed(
         return false;
     }
 
+    let env = crate::desktop_env::for_pane(pane_id);
     let mut delivered = false;
     if settings.enabled {
-        match send_desktop_notification(kind, title, body) {
-            Ok(()) => delivered = true,
+        match send_desktop_notification(kind, title, body, &env) {
+            Ok(_) => delivered = true,
             Err(err) => eprintln!("desktop notification failed: {err}"),
         }
     }
     if sound_on {
-        sound::play(sound_for(kind), &options);
+        sound::play(sound_for(kind), &options, &env);
         delivered = true;
     }
     if delivered {
@@ -401,9 +403,9 @@ fn notification_label(kind: DesktopNotificationKind) -> &'static str {
 #[cfg(target_os = "linux")]
 fn notification_icon(kind: DesktopNotificationKind) -> String {
     let (file, fallback) = match kind {
-        DesktopNotificationKind::TaskCompleted => {
-            ("emblems/vcs-normal.svg", "emblem-rabbitvcs-normal")
-        }
+        // Standard freedesktop names, present in Adwaita (GNOME), Breeze
+        // (KDE Plasma), and most other themes.
+        DesktopNotificationKind::TaskCompleted => ("emblems/vcs-normal.svg", "dialog-information"),
         DesktopNotificationKind::TaskFailed => ("status/dialog-error.svg", "dialog-error"),
         DesktopNotificationKind::PermissionRequired => {
             ("status/dialog-question.svg", "dialog-question")
@@ -418,11 +420,13 @@ fn notification_icon(kind: DesktopNotificationKind) -> String {
     fallback.to_string()
 }
 
+/// Deliver one alert and return the backend that accepted it.
 fn send_desktop_notification(
     kind: DesktopNotificationKind,
     title: &str,
     body: &str,
-) -> Result<(), String> {
+    env: &crate::desktop_env::DesktopEnv,
+) -> Result<&'static str, String> {
     let title = format!(
         "{} · {}",
         notification_label(kind),
@@ -435,6 +439,7 @@ fn send_desktop_notification(
     }
     #[cfg(target_os = "macos")]
     {
+        let _ = env;
         let script = format!(
             "display notification \"{}\" with title \"{}\"",
             escape_applescript(&body),
@@ -446,43 +451,163 @@ fn send_desktop_notification(
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         run_notification_command(&mut command, "osascript", DESKTOP_NOTIFICATION_TIMEOUT)
+            .map(|()| "osascript")
     }
 
     #[cfg(target_os = "linux")]
     {
-        // SwayNC interprets body markup. Treat agent-supplied details as text.
+        // GNOME, KDE Plasma, SwayNC, dunst, and mako interpret body markup.
+        // Treat agent-supplied details as text.
         let body = body
             .replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('>', "&gt;");
         let icon = notification_icon(kind);
-        let mut command = Command::new("notify-send");
-        command
-            .args([
-                "--app-name=agents-tmux",
-                "--urgency=normal",
-                "--expire-time=6000",
-                "--icon",
-                &icon,
-                "--",
-                &title,
-                &body,
-            ])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        run_notification_command(&mut command, "notify-send", DESKTOP_NOTIFICATION_TIMEOUT)
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut errors = Vec::new();
+        for backend in LINUX_BACKENDS {
+            if find_in_path(backend, &path).is_none() {
+                continue;
+            }
+            let mut command = linux_notify_command(backend, &icon, &title, &body);
+            crate::desktop_env::apply(env, &mut command);
+            command.stdout(Stdio::null()).stderr(Stdio::null());
+            match run_notification_command(&mut command, backend, DESKTOP_NOTIFICATION_TIMEOUT) {
+                Ok(()) => return Ok(backend),
+                Err(err) => errors.push(err),
+            }
+        }
+        if errors.is_empty() {
+            Err("no notification command found; install notify-send (libnotify-bin on Debian/Ubuntu, libnotify on Fedora/Arch)".into())
+        } else {
+            Err(errors.join("; "))
+        }
     }
 
     #[cfg(target_os = "windows")]
     {
-        let _ = (title, body);
+        let _ = (title, body, env);
         Err("desktop notifications are not supported on Windows yet".into())
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
-        let _ = (title, body);
+        let _ = (title, body, env);
         Err("desktop notifications are not supported on this platform".into())
+    }
+}
+
+/// Commands that can post to the freedesktop notification service, which
+/// GNOME Shell, KDE Plasma, Xfce, Cinnamon, MATE, and standalone daemons
+/// (dunst, mako, SwayNC) all implement. `notify-send` is preferred; `gdbus`
+/// (GLib, present on GNOME) and `busctl` (systemd, present on nearly every
+/// distribution) cover systems without libnotify's command-line tool.
+#[cfg(target_os = "linux")]
+const LINUX_BACKENDS: [&str; 3] = ["notify-send", "gdbus", "busctl"];
+
+#[cfg(target_os = "linux")]
+const NOTIFY_EXPIRE_MS: &str = "6000";
+
+#[cfg(target_os = "linux")]
+fn linux_notify_command(backend: &str, icon: &str, title: &str, body: &str) -> Command {
+    const DEST: &str = "org.freedesktop.Notifications";
+    const PATH: &str = "/org/freedesktop/Notifications";
+    let mut command = Command::new(backend);
+    match backend {
+        "notify-send" => {
+            command.args([
+                "--app-name=agents-tmux",
+                "--urgency=normal",
+                &format!("--expire-time={NOTIFY_EXPIRE_MS}"),
+                "--icon",
+                icon,
+                "--",
+                title,
+                body,
+            ]);
+        }
+        "gdbus" => {
+            command.args([
+                "call",
+                "--session",
+                "--dest",
+                DEST,
+                "--object-path",
+                PATH,
+                "--method",
+                "org.freedesktop.Notifications.Notify",
+                &gvariant_string("agents-tmux"),
+                "0",
+                &gvariant_string(icon),
+                &gvariant_string(title),
+                &gvariant_string(body),
+                "[]",
+                "{'urgency': <byte 1>}",
+                NOTIFY_EXPIRE_MS,
+            ]);
+        }
+        _ => {
+            // busctl takes each argument verbatim, so no quoting is needed.
+            command.args([
+                "--user",
+                "call",
+                DEST,
+                PATH,
+                DEST,
+                "Notify",
+                "susssasa{sv}i",
+                "agents-tmux",
+                "0",
+                icon,
+                title,
+                body,
+                "0",
+                "1",
+                "urgency",
+                "y",
+                "1",
+                NOTIFY_EXPIRE_MS,
+            ]);
+        }
+    }
+    command
+}
+
+/// Quote `value` as a GVariant text-format string for `gdbus call`.
+#[cfg(any(target_os = "linux", test))]
+fn gvariant_string(value: &str) -> String {
+    format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'"))
+}
+
+#[cfg(target_os = "linux")]
+fn find_in_path(program: &str, path: &std::ffi::OsStr) -> Option<std::path::PathBuf> {
+    std::env::split_paths(path)
+        .map(|dir| dir.join(program))
+        .find(|candidate| candidate.is_file())
+}
+
+/// `agents-tmux test-notification`: send a sample alert and report which
+/// backend delivered it, to check notifications on this desktop.
+pub fn cmd_test_notification(_args: &[String]) -> i32 {
+    let pane = std::env::var("TMUX_PANE").unwrap_or_default();
+    let env = crate::desktop_env::for_pane(&pane);
+    for (name, value) in &env {
+        println!("{name}={}", value.as_deref().unwrap_or("(unset)"));
+    }
+    match send_desktop_notification(
+        DesktopNotificationKind::TaskCompleted,
+        "agents-tmux",
+        "Test notification: alerts reach this desktop.",
+        &env,
+    ) {
+        Ok(backend) => {
+            println!("sent with {backend}");
+            0
+        }
+        Err(err) => {
+            eprintln!("test-notification failed: {err}");
+            1
+        }
     }
 }
 
@@ -504,17 +629,13 @@ fn notification_backend_available() -> bool {
 
     #[cfg(target_os = "linux")]
     {
-        let mut command = Command::new("notify-send");
-        command
-            .arg("--version")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        run_notification_command(
-            &mut command,
-            "notify-send",
-            DESKTOP_NOTIFICATION_PROBE_TIMEOUT,
-        )
-        .is_ok()
+        // A PATH lookup rather than running `notify-send --version`: it costs
+        // nothing, does not depend on which flags a libnotify build accepts,
+        // and also counts the gdbus and busctl fallbacks.
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        LINUX_BACKENDS
+            .iter()
+            .any(|backend| find_in_path(backend, &path).is_some())
     }
 
     #[cfg(target_os = "windows")]
@@ -588,6 +709,46 @@ mod tests {
         window["pid"] = 42.into();
         window["hidden"] = true.into();
         assert!(!window_is_visible(&window, &ancestors, &workspaces));
+    }
+
+    #[test]
+    fn gvariant_strings_escape_quotes_and_backslashes() {
+        assert_eq!(gvariant_string("it's"), r"'it\'s'");
+        assert_eq!(gvariant_string(r"a\b"), r"'a\\b'");
+        assert_eq!(gvariant_string("日本 ✓"), "'日本 ✓'");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn busctl_notify_call_matches_the_freedesktop_signature() {
+        let command = linux_notify_command("busctl", "dialog-error", "T", "B");
+        let args: Vec<_> = command
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args,
+            [
+                "--user",
+                "call",
+                "org.freedesktop.Notifications",
+                "/org/freedesktop/Notifications",
+                "org.freedesktop.Notifications",
+                "Notify",
+                "susssasa{sv}i",
+                "agents-tmux",
+                "0",
+                "dialog-error",
+                "T",
+                "B",
+                "0",
+                "1",
+                "urgency",
+                "y",
+                "1",
+                "6000"
+            ]
+        );
     }
 
     #[test]
