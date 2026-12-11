@@ -15,6 +15,10 @@ pub(super) fn init_state(tmux_pane: String) -> AppState {
     state.theme = ui::colors::ColorTheme::from_tmux();
     state.icons = ui::icons::StatusIcons::from_tmux();
     state.persistent_agent_highlight = crate::tmux::workspace::enabled();
+    // Personal compact-sidebar preference, inherited from tmux's environment.
+    state.show_previews = crate::ui::panes::previews_from_env(
+        std::env::var("AGENTSTMUX_SHOW_PREVIEWS").ok().as_deref(),
+    );
     state.external_spawn_popup = true;
     state.bottom_panel_height = ui::bottom_panel_height_from_tmux();
     state.pet_enabled = ui::pet_enabled_from_tmux();

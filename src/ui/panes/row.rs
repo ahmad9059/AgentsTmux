@@ -39,6 +39,7 @@ pub(super) fn render_pane_lines_with_ports(
     theme: &ColorTheme,
     spinner_frame: usize,
     now: u64,
+    show_previews: bool,
 ) -> Vec<Line<'static>> {
     let bg = if selected {
         Some(theme.selection_bg)
@@ -108,9 +109,9 @@ pub(super) fn render_pane_lines_with_ports(
     if let Some(cmd) = pane.bg_shell_cmd.as_deref() {
         out.push(background_hint_row(ctx, cmd));
     }
-    // Personal compact-sidebar preference, inherited from tmux's environment.
-    // Hide both actual previews and the idle placeholder as one content block.
-    if previews_enabled(std::env::var("AGENTSTMUX_SHOW_PREVIEWS").ok().as_deref()) {
+    // A compact sidebar hides both previews and the idle placeholder as one
+    // content block.
+    if show_previews {
         if !pane.prompt.is_empty() {
             out.extend(prompt_rows(pane, ctx));
         } else if matches!(pane.status, PaneStatus::Idle) {
@@ -120,7 +121,8 @@ pub(super) fn render_pane_lines_with_ports(
     out
 }
 
-fn previews_enabled(value: Option<&str>) -> bool {
+/// Whether the `AGENTSTMUX_SHOW_PREVIEWS` setting enables previews.
+pub fn previews_from_env(value: Option<&str>) -> bool {
     !matches!(value, Some("0" | "off" | "false"))
 }
 
@@ -130,10 +132,10 @@ mod tests {
 
     #[test]
     fn compact_sidebar_disables_both_previews_and_idle_placeholder() {
-        assert!(!previews_enabled(Some("0")));
-        assert!(!previews_enabled(Some("off")));
-        assert!(previews_enabled(None));
-        assert!(previews_enabled(Some("1")));
+        assert!(!previews_from_env(Some("0")));
+        assert!(!previews_from_env(Some("off")));
+        assert!(previews_from_env(None));
+        assert!(previews_from_env(Some("1")));
     }
     use crate::group::PaneGitInfo;
 
@@ -216,6 +218,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         let status = line_text(&lines[0]);
@@ -238,6 +241,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         let status = line_text(&lines[0]);
@@ -264,6 +268,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         let status = line_text(&lines[0]);
@@ -301,6 +306,7 @@ mod tests {
             &theme,
             0,
             66,
+            true,
         );
 
         let status = line_text(&lines[0]);
@@ -346,6 +352,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         assert!(lines.len() >= 2);
@@ -377,6 +384,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         assert!(lines.len() >= 2);
@@ -409,6 +417,7 @@ mod tests {
             &theme,
             0,
             1_000_000,
+            true,
         );
 
         let status = line_text(&lines[0]);
@@ -431,6 +440,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         assert_eq!(lines.len(), 2);
@@ -459,6 +469,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         let hint = lines.iter().map(line_text).collect::<Vec<_>>().join("\n");
@@ -485,6 +496,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         let joined = lines.iter().map(line_text).collect::<Vec<_>>().join("\n");
@@ -511,6 +523,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         assert_eq!(lines.len(), 2);
@@ -540,6 +553,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         let hint = line_text(&lines[1]);
@@ -572,6 +586,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         assert!(lines.len() >= 2);
@@ -597,6 +612,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         assert!(lines.len() >= 3);
@@ -622,6 +638,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         assert!(lines.len() >= 5);
@@ -651,6 +668,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         assert!(lines.len() >= 3);
@@ -681,6 +699,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         assert!(lines.len() >= 2);
@@ -710,6 +729,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         assert!(lines.len() >= 2);
@@ -736,6 +756,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         assert!(lines.len() >= 2);
@@ -768,6 +789,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         assert!(lines.len() >= 2);
@@ -794,6 +816,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         assert_eq!(lines.len(), 2);
@@ -1093,6 +1116,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         // Every inner (non-marker) span on the status line must carry the selection bg.
@@ -1124,6 +1148,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         assert!(
@@ -1152,6 +1177,7 @@ mod tests {
             &theme,
             0,
             0,
+            true,
         );
 
         // The status row (line 0) must start with the SELECTION_MARKER in the

@@ -218,7 +218,9 @@ impl UsageFetcher {
     ) {
         let usage = harness_credentials(target, claude).and_then(|credential| {
             if claude {
-                fetch_claude_with_token(&credential.0, None)
+                // The fallback path knows the subscription plan; keep it.
+                let plan = (!credential.1.is_empty()).then(|| credential.1.clone());
+                fetch_claude_with_token(&credential.0, plan)
             } else {
                 fetch_codex_with_token(&credential.0, &credential.1)
             }
@@ -880,8 +882,10 @@ fn stale_notice(value: &Value, extras: &mut Vec<String>) {
     }
 }
 
-/// A harness can use a different account from the native CLI. Never show
-/// native CLI limits as if they belonged to the harness's API-key account.
+/// A harness can use a different account from the native CLI. Never show the
+/// native CLI limits for a harness API-key account. When the harness stores no
+/// credential at all, there is no other account to confuse it with: the user
+/// runs the model through the same subscription the native CLI is signed into.
 fn harness_credentials(target: &UsageTarget, claude: bool) -> Result<(String, String), String> {
     let provider = if claude { "anthropic" } else { "openai" };
     let credential = if target.is_pi {
@@ -906,7 +910,50 @@ fn harness_credentials(target: &UsageTarget, claude: bool) -> Result<(String, St
             })
             .unwrap_or(Value::Null)
     };
-    parse_harness_credential(&credential)
+    credential_or_native(&credential, || {
+        if claude {
+            claude_credentials().map(|(token, plan)| (token, plan.unwrap_or_default()))
+        } else {
+            codex_credentials()
+        }
+    })
+}
+
+/// Pick the credential to query: the harness's own one when it stored any,
+/// otherwise the native CLI login.
+fn credential_or_native(
+    stored: &Value,
+    native: impl FnOnce() -> Result<(String, String), String>,
+) -> Result<(String, String), String> {
+    if stored.is_null() {
+        return native();
+    }
+    parse_harness_credential(stored)
+}
+
+#[cfg(test)]
+mod credential_tests {
+    use super::*;
+
+    #[test]
+    fn missing_harness_credential_uses_the_native_login() {
+        let result = credential_or_native(&Value::Null, || Ok(("native".into(), String::new())));
+        assert_eq!(result.unwrap().0, "native");
+    }
+
+    #[test]
+    fn harness_api_key_is_not_replaced_by_the_native_login() {
+        let stored = serde_json::json!({"type": "api", "key": "sk-x"});
+        let result = credential_or_native(&stored, || Ok(("native".into(), String::new())));
+        assert_eq!(result.unwrap_err(), "Provider has no subscription usage");
+    }
+
+    #[test]
+    fn harness_oauth_account_wins_over_the_native_login() {
+        let stored = serde_json::json!({"type": "oauth", "access": "harness", "accountId": "a1"});
+        let result = credential_or_native(&stored, || Ok(("native".into(), String::new())));
+        assert_eq!(result.unwrap(), ("harness".to_string(), "a1".to_string()));
+    }
 }
 
 fn parse_harness_credential(credential: &Value) -> Result<(String, String), String> {

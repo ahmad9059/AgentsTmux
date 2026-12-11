@@ -1,7 +1,8 @@
 mod click_targets;
 mod filter_bar;
 mod popups;
-mod row;
+pub(crate) mod row;
+pub(crate) use row::previews_from_env;
 mod row_collector;
 
 use ratatui::{
